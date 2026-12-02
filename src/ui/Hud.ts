@@ -1,13 +1,36 @@
+export interface HudCallbacks {
+  onBurstClick?: () => void;
+  onAttackClick?: () => void;
+  onParryClick?: () => void;
+}
+
+export interface TouchMoveInput {
+  moveX: number;
+  moveZ: number;
+  sprint: boolean;
+}
+
 export class Hud {
+  private hudRoot: HTMLElement;
   private burstFill: HTMLElement;
   private burstButton: HTMLButtonElement;
-  private onBurstClick?: () => void;
+  private touchBurstButton: HTMLButtonElement;
+  private stickEl: HTMLElement;
+  private stickKnobEl: HTMLElement;
 
-  constructor(container: HTMLElement, onBurstClick?: () => void) {
-    this.onBurstClick = onBurstClick;
+  private activeStickPointerId: number | null = null;
+  private stickCenterX = 0;
+  private stickCenterY = 0;
+  private readonly stickMaxRadius = 42;
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchSprint = false;
 
+  constructor(container: HTMLElement, callbacks: HudCallbacks = {}) {
     const hudRoot = document.createElement('div');
     hudRoot.className = 'hud-overlay';
+    this.hudRoot = hudRoot;
+
     hudRoot.innerHTML = `
       <header class="hud-header">
         <div class="hud-brand">
@@ -32,6 +55,44 @@ export class Hud {
           </div>
         </div>
       </header>
+
+      <div class="touch-controls">
+        <div class="virtual-stick" id="hud-virtual-stick" aria-label="移動スティック">
+          <svg class="stick-ring-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="12 3 9 6 15 6 12 3" />
+            <polyline points="12 21 9 18 15 18 12 21" />
+            <polyline points="3 12 6 9 6 15 3 12" />
+            <polyline points="21 12 18 9 18 15 21 12" />
+          </svg>
+          <div class="stick-knob" id="hud-stick-knob"></div>
+        </div>
+
+        <div class="touch-actions">
+          <button type="button" class="touch-btn touch-btn-burst" id="hud-touch-burst" aria-label="Burst Gear">
+            <svg class="touch-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span class="touch-btn-label">BURST</span>
+          </button>
+
+          <button type="button" class="touch-btn touch-btn-parry" id="hud-touch-parry" aria-label="パリィ">
+            <svg class="touch-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            <span class="touch-btn-label">パリィ</span>
+          </button>
+
+          <button type="button" class="touch-btn touch-btn-attack" id="hud-touch-attack" aria-label="斬撃">
+            <svg class="touch-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14.5 17.5L3 6V3h3l11.5 11.5" />
+              <path d="M13 19l6-6" />
+              <path d="M16 16l4 4" />
+              <path d="M19 21l2-2" />
+            </svg>
+            <span class="touch-btn-label">斬撃</span>
+          </button>
+        </div>
+      </div>
 
       <footer class="hud-controls">
         <div class="ctrl-item">
@@ -89,14 +150,130 @@ export class Hud {
 
     this.burstFill = hudRoot.querySelector('#hud-burst-fill') as HTMLElement;
     this.burstButton = hudRoot.querySelector('#hud-burst-btn') as HTMLButtonElement;
+    this.touchBurstButton = hudRoot.querySelector('#hud-touch-burst') as HTMLButtonElement;
+    this.stickEl = hudRoot.querySelector('#hud-virtual-stick') as HTMLElement;
+    this.stickKnobEl = hudRoot.querySelector('#hud-stick-knob') as HTMLElement;
+
+    const attackBtn = hudRoot.querySelector('#hud-touch-attack') as HTMLButtonElement;
+    const parryBtn = hudRoot.querySelector('#hud-touch-parry') as HTMLButtonElement;
+
     this.burstButton.addEventListener('click', () => {
-      this.onBurstClick?.();
+      callbacks.onBurstClick?.();
     });
+
+    this.bindTouchButton(attackBtn, () => callbacks.onAttackClick?.());
+    this.bindTouchButton(parryBtn, () => callbacks.onParryClick?.());
+    this.bindTouchButton(this.touchBurstButton, () => callbacks.onBurstClick?.());
+
+    this.setupVirtualStick();
+    this.detectTouchMode();
+  }
+
+  private detectTouchMode(): void {
+    const isCoarse =
+      window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    if (isCoarse) {
+      this.hudRoot.classList.add('is-touch');
+    } else {
+      window.addEventListener(
+        'touchstart',
+        () => {
+          this.hudRoot.classList.add('is-touch');
+        },
+        { once: true, passive: true },
+      );
+    }
+  }
+
+  private bindTouchButton(button: HTMLButtonElement, action: () => void): void {
+    button.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      button.classList.add('pressed');
+      action();
+    });
+
+    const release = (): void => {
+      button.classList.remove('pressed');
+    };
+    button.addEventListener('pointerup', release);
+    button.addEventListener('pointercancel', release);
+    button.addEventListener('pointerleave', release);
+  }
+
+  private setupVirtualStick(): void {
+    this.stickEl.addEventListener('pointerdown', (e) => {
+      if (this.activeStickPointerId !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      this.activeStickPointerId = e.pointerId;
+      this.stickEl.setPointerCapture(e.pointerId);
+      this.stickEl.classList.add('dragging');
+
+      const rect = this.stickEl.getBoundingClientRect();
+      this.stickCenterX = rect.left + rect.width / 2;
+      this.stickCenterY = rect.top + rect.height / 2;
+
+      this.updateStickPosition(e.clientX, e.clientY);
+    });
+
+    this.stickEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this.activeStickPointerId) return;
+      e.preventDefault();
+      this.updateStickPosition(e.clientX, e.clientY);
+    });
+
+    const resetStick = (e: PointerEvent): void => {
+      if (e.pointerId !== this.activeStickPointerId) return;
+      this.activeStickPointerId = null;
+      this.stickEl.classList.remove('dragging');
+      this.stickKnobEl.style.transform = 'translate3d(0, 0, 0)';
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      this.touchSprint = false;
+    };
+
+    this.stickEl.addEventListener('pointerup', resetStick);
+    this.stickEl.addEventListener('pointercancel', resetStick);
+  }
+
+  private updateStickPosition(clientX: number, clientY: number): void {
+    const dx = clientX - this.stickCenterX;
+    const dy = clientY - this.stickCenterY;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, this.stickMaxRadius);
+    const angle = Math.atan2(dy, dx);
+
+    const knobX = Math.cos(angle) * clampedDist;
+    const knobY = Math.sin(angle) * clampedDist;
+    this.stickKnobEl.style.transform = `translate3d(${knobX.toFixed(1)}px, ${knobY.toFixed(1)}px, 0)`;
+
+    const norm = clampedDist / this.stickMaxRadius;
+    if (norm < 0.14) {
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      this.touchSprint = false;
+      return;
+    }
+
+    this.touchMoveX = knobX / this.stickMaxRadius;
+    this.touchMoveZ = -knobY / this.stickMaxRadius;
+    this.touchSprint = norm >= 0.72;
+  }
+
+  public getTouchMove(): TouchMoveInput {
+    return {
+      moveX: this.touchMoveX,
+      moveZ: this.touchMoveZ,
+      sprint: this.touchSprint,
+    };
   }
 
   public update(burstGauge: number, isBurstActive: boolean): void {
     this.burstFill.style.width = `${Math.max(0, Math.min(100, burstGauge))}%`;
     this.burstFill.classList.toggle('active', isBurstActive);
     this.burstButton.classList.toggle('active', isBurstActive);
+    this.touchBurstButton.classList.toggle('active', isBurstActive);
   }
 }

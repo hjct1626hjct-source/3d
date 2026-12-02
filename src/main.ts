@@ -32,8 +32,10 @@ async function bootstrap(): Promise<void> {
   const arena = new TestArena();
   const leonis = new LeonisController();
   const lux = new LuxCompanion();
-  const hud = new Hud(app, () => {
-    leonis.toggleBurstGear();
+  const hud = new Hud(app, {
+    onBurstClick: () => leonis.toggleBurstGear(),
+    onAttackClick: () => leonis.triggerAttack(),
+    onParryClick: () => leonis.triggerParry(),
   });
 
   leonis.setCallbacks({
@@ -66,53 +68,95 @@ async function bootstrap(): Promise<void> {
     keys.delete(e.code);
   });
 
-  // Third-person camera orbit & mouse combat input
+  // Third-person camera orbit, pinch-to-zoom & combat input
   let camYaw = Math.PI; // Start behind Leonis facing the sentinel
   let camPitch = 0.28;
   let camDistance = 5.2;
 
-  let isPointerDown = false;
-  let pointerMoved = false;
-  let lastPointerX = 0;
-  let lastPointerY = 0;
+  interface PointerTrack {
+    x: number;
+    y: number;
+    moved: boolean;
+  }
+
+  const activePointers = new Map<number, PointerTrack>();
+  let lastPinchDist: number | null = null;
 
   const canvas = renderer.domElement;
+
+  const getPinchDistance = (): number | null => {
+    if (activePointers.size !== 2) return null;
+    const pts = Array.from(activePointers.values());
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  };
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button === 0) {
-      isPointerDown = true;
-      pointerMoved = false;
-      lastPointerX = e.clientX;
-      lastPointerY = e.clientY;
-    } else if (e.button === 2) {
+    if (e.pointerType === 'mouse' && e.button === 2) {
       leonis.triggerParry();
+      return;
     }
-  });
-
-  window.addEventListener('pointermove', (e) => {
-    if (!isPointerDown) return;
-    const dx = e.clientX - lastPointerX;
-    const dy = e.clientY - lastPointerY;
-    if (Math.hypot(dx, dy) > 3) {
-      pointerMoved = true;
+    if (e.pointerType === 'mouse' && e.button !== 0) {
+      return;
     }
-    lastPointerX = e.clientX;
-    lastPointerY = e.clientY;
 
-    camYaw -= dx * 0.0055;
-    camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0045, -0.15, 1.05);
-  });
+    canvas.setPointerCapture(e.pointerId);
+    activePointers.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+    });
 
-  window.addEventListener('pointerup', (e) => {
-    if (e.button === 0 && isPointerDown) {
-      if (!pointerMoved) {
-        leonis.triggerAttack();
+    if (activePointers.size === 2) {
+      lastPinchDist = getPinchDistance();
+      for (const track of activePointers.values()) {
+        track.moved = true;
       }
-      isPointerDown = false;
     }
   });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const track = activePointers.get(e.pointerId);
+    if (!track) return;
+
+    const dx = e.clientX - track.x;
+    const dy = e.clientY - track.y;
+    if (Math.hypot(dx, dy) > 4) {
+      track.moved = true;
+    }
+    track.x = e.clientX;
+    track.y = e.clientY;
+
+    if (activePointers.size === 1) {
+      camYaw -= dx * 0.0055;
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0045, -0.15, 1.05);
+    } else if (activePointers.size === 2) {
+      const currDist = getPinchDistance();
+      if (currDist !== null && lastPinchDist !== null) {
+        const delta = lastPinchDist - currDist;
+        camDistance = THREE.MathUtils.clamp(camDistance + delta * 0.015, 3.0, 9.5);
+      }
+      lastPinchDist = currDist;
+    }
+  });
+
+  const handlePointerEnd = (e: PointerEvent): void => {
+    const track = activePointers.get(e.pointerId);
+    if (!track) return;
+
+    if (activePointers.size === 1 && !track.moved) {
+      leonis.triggerAttack();
+    }
+
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) {
+      lastPinchDist = null;
+    }
+  };
+
+  canvas.addEventListener('pointerup', handlePointerEnd);
+  canvas.addEventListener('pointercancel', handlePointerEnd);
 
   canvas.addEventListener(
     'wheel',
@@ -137,14 +181,21 @@ async function bootstrap(): Promise<void> {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
 
-    // Gather movement input
+    // Gather movement input (keyboard + touch virtual stick)
     let moveX = 0;
     let moveZ = 0;
     if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
     if (keys.has('KeyD') || keys.has('ArrowRight')) moveX += 1;
     if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ -= 1;
-    const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const keySprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+
+    const touchMove = hud.getTouchMove();
+    if (Math.hypot(touchMove.moveX, touchMove.moveZ) > 0.01) {
+      moveX += touchMove.moveX;
+      moveZ += touchMove.moveZ;
+    }
+    const sprint = keySprint || touchMove.sprint;
 
     leonis.update(dt, { moveX, moveZ, sprint }, camYaw);
     lux.update(dt, leonis);

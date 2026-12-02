@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import './style.css';
 import { TestArena } from './world/TestArena';
-import { LeonisController } from './entities/LeonisController';
+import { LeonisController, type PlayerInputState } from './entities/LeonisController';
 import { LuxCompanion } from './entities/LuxCompanion';
 import { Hud } from './ui/Hud';
+import { BOSSES, WEAPONS } from './data/gameCatalog';
+import { soundEffects } from './audio/soundEffects';
 
 async function bootstrap(): Promise<void> {
   const app = document.getElementById('app');
@@ -28,39 +30,131 @@ async function bootstrap(): Promise<void> {
     120,
   );
 
-  // World, Player, Companion & HUD
+  // World, Player, Companion
   const arena = new TestArena();
   const leonis = new LeonisController();
   const lux = new LuxCompanion();
+
+  let weaponIdx = 0;
+  let bossIdx = 0;
+  let camYaw = Math.PI;
+  let camPitch = 0.28;
+  let camDistance = 5.4;
+
+  const keys = new Set<string>();
+
+  const getMoveInput = (): PlayerInputState => {
+    let moveX = 0;
+    let moveZ = 0;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) moveX += 1;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ -= 1;
+    const keySprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
+
+    const touchMove = hud.getTouchMove();
+    if (Math.hypot(touchMove.moveX, touchMove.moveZ) > 0.01) {
+      moveX += touchMove.moveX;
+      moveZ += touchMove.moveZ;
+    }
+    return {
+      moveX,
+      moveZ,
+      sprint: keySprint || touchMove.sprint,
+    };
+  };
+
+  const handleInteract = (): void => {
+    if (hud.isDialogueOpen()) {
+      hud.advanceDialogue();
+      return;
+    }
+    const result = arena.interactNearest(leonis);
+    if (result) {
+      hud.showDialogue(result.speaker, result.lines);
+      if (result.rewardWeapon) {
+        const idx = WEAPONS.findIndex((w) => w.id === result.rewardWeapon?.id);
+        if (idx >= 0) weaponIdx = idx;
+      }
+    }
+  };
+
   const hud = new Hud(app, {
-    onBurstClick: () => leonis.toggleBurstGear(),
-    onAttackClick: () => leonis.triggerAttack(),
-    onParryClick: () => leonis.triggerParry(),
+    onBurstClick: () => {
+      soundEffects.unlock();
+      leonis.toggleBurstGear();
+    },
+    onAttackClick: () => {
+      soundEffects.unlock();
+      leonis.triggerAttack();
+    },
+    onParryClick: () => {
+      soundEffects.unlock();
+      leonis.triggerParry();
+    },
+    onDodgeClick: () => {
+      soundEffects.unlock();
+      leonis.triggerDodge(getMoveInput(), camYaw);
+    },
+    onHealClick: () => {
+      soundEffects.unlock();
+      leonis.healWithPotion();
+    },
+    onInteractClick: () => {
+      soundEffects.unlock();
+      handleInteract();
+    },
+    onWeaponCycle: () => {
+      soundEffects.unlock();
+      weaponIdx = (weaponIdx + 1) % WEAPONS.length;
+      void leonis.equipWeapon(WEAPONS[weaponIdx]);
+    },
+    onBossCycle: () => {
+      soundEffects.unlock();
+      bossIdx = (bossIdx + 1) % BOSSES.length;
+      void arena.switchBoss(BOSSES[bossIdx]);
+    },
+    onRetryClick: () => {
+      soundEffects.unlock();
+      leonis.respawn();
+    },
+  });
+
+  arena.setOnJustParry(() => {
+    hud.triggerJustParryFlash();
   });
 
   leonis.setCallbacks({
-    onAttackHit: (origin, forward) => {
-      arena.handlePlayerAttack(origin, forward, leonis.isBurstActive());
+    onAttackHit: (origin, forward, weapon, isBurst) => {
+      arena.handlePlayerAttack(origin, forward, weapon, isBurst);
     },
     onParry: (origin) => {
       arena.handlePlayerParry(origin);
     },
+    getNearestEnemy: (origin, maxRadius) => arena.getNearestEnemyPosition(origin, maxRadius),
   });
 
   await Promise.all([arena.init(scene), leonis.init(), lux.init()]);
   scene.add(leonis.root);
   scene.add(lux.root);
 
-  // Input State
-  const keys = new Set<string>();
+  // Keyboard Input
   window.addEventListener('keydown', (e) => {
+    soundEffects.unlock();
     keys.add(e.code);
     if (e.code === 'KeyJ') {
       leonis.triggerAttack();
-    } else if (e.code === 'KeyK' || e.code === 'KeyF') {
+    } else if (e.code === 'KeyK') {
       leonis.triggerParry();
+    } else if (e.code === 'KeyL' || e.code === 'Space') {
+      e.preventDefault();
+      leonis.triggerDodge(getMoveInput(), camYaw);
     } else if (e.code === 'KeyE') {
       leonis.toggleBurstGear();
+    } else if (e.code === 'KeyR') {
+      leonis.healWithPotion();
+    } else if (e.code === 'KeyF') {
+      handleInteract();
     }
   });
 
@@ -69,10 +163,6 @@ async function bootstrap(): Promise<void> {
   });
 
   // Third-person camera orbit, pinch-to-zoom & combat input
-  let camYaw = Math.PI; // Start behind Leonis facing the sentinel
-  let camPitch = 0.28;
-  let camDistance = 5.2;
-
   interface PointerTrack {
     x: number;
     y: number;
@@ -81,7 +171,6 @@ async function bootstrap(): Promise<void> {
 
   const activePointers = new Map<number, PointerTrack>();
   let lastPinchDist: number | null = null;
-
   const canvas = renderer.domElement;
 
   const getPinchDistance = (): number | null => {
@@ -94,12 +183,14 @@ async function bootstrap(): Promise<void> {
   canvas.addEventListener(
     'touchstart',
     (e) => {
+      soundEffects.unlock();
       e.preventDefault();
     },
     { passive: false },
   );
 
   canvas.addEventListener('pointerdown', (e) => {
+    soundEffects.unlock();
     if (e.pointerType === 'mouse' && e.button === 2) {
       leonis.triggerParry();
       return;
@@ -188,26 +279,23 @@ async function bootstrap(): Promise<void> {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
 
-    // Gather movement input (keyboard + touch virtual stick)
-    let moveX = 0;
-    let moveZ = 0;
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
-    if (keys.has('KeyD') || keys.has('ArrowRight')) moveX += 1;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) moveZ += 1;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) moveZ -= 1;
-    const keySprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-
-    const touchMove = hud.getTouchMove();
-    if (Math.hypot(touchMove.moveX, touchMove.moveZ) > 0.01) {
-      moveX += touchMove.moveX;
-      moveZ += touchMove.moveZ;
-    }
-    const sprint = keySprint || touchMove.sprint;
-
-    leonis.update(dt, { moveX, moveZ, sprint }, camYaw);
+    const input = getMoveInput();
+    leonis.update(dt, input, camYaw);
     lux.update(dt, leonis);
-    arena.update(dt);
-    hud.update(leonis.getBurstGauge(), leonis.isBurstActive());
+    arena.update(dt, leonis);
+
+    hud.update({
+      hp: leonis.getHp(),
+      maxHp: leonis.getMaxHp(),
+      potions: leonis.getPotions(),
+      burstGauge: leonis.getBurstGauge(),
+      isBurstActive: leonis.isBurstActive(),
+      dodgeCooldownRatio: leonis.getDodgeCooldownRatio(),
+      isDead: leonis.isDead(),
+      weaponName: leonis.getCurrentWeapon().name,
+      bossStatus: arena.getBossStatus(),
+      interactHint: arena.getNearestInteractable(leonis.root.position),
+    });
 
     // Smooth camera follow
     camTarget.copy(leonis.root.position).add(new THREE.Vector3(0, 1.32, 0));

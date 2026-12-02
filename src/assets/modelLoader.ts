@@ -14,7 +14,7 @@ interface CachedEntry {
   gltf: GLTF | null;
 }
 
-const MODEL_BASE_PATH = '/models/';
+const MODEL_BASE_PATH = `${import.meta.env.BASE_URL}models/`;
 
 class ModelLoader {
   private readonly gltfLoader = new GLTFLoader();

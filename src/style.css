@@ -372,14 +372,18 @@ canvas {
   transition: none;
 }
 
-/* Dialogue Window (Bottom Center) */
+/* Dialogue Window (Bottom Center Floating) */
 .dialogue-box {
   display: none;
+  position: fixed;
+  left: 50%;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 30;
   pointer-events: auto;
-  max-width: 480px;
-  width: 100%;
+  width: min(460px, calc(100vw - 32px));
   padding: 14px 18px;
-  background: rgba(15, 23, 42, 0.9);
+  background: rgba(15, 23, 42, 0.92);
   backdrop-filter: blur(12px);
   border: 1px solid rgba(56, 189, 248, 0.45);
   border-radius: 12px;
@@ -588,22 +592,54 @@ canvas {
 }
 
 @media (max-width: 900px) {
+  .hud-overlay {
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
   .hud-top {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
     gap: 8px;
   }
 
   .hud-top-left {
-    max-width: 100%;
+    max-width: 195px;
+    flex: 0 0 auto;
+  }
+
+  .status-card {
+    padding: 8px 10px;
+  }
+
+  .brand-row {
+    margin-bottom: 5px;
+  }
+
+  .brand-sub {
+    display: none;
   }
 
   .boss-panel {
+    order: 3;
     min-width: 0;
-    width: 100%;
+    flex: 1 1 100%;
     max-width: 100%;
+    padding: 6px 12px;
   }
 
   .hud-top-right {
-    justify-content: flex-start;
+    order: 2;
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .top-pill-btn {
+    height: 34px;
+    padding: 0 9px;
+    font-size: 10px;
   }
 }

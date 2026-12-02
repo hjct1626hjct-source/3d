@@ -27,6 +27,7 @@ interface Combatant {
   name: string;
   isBoss: boolean;
   root: THREE.Group;
+  modelGroup: THREE.Object3D;
   homePos: THREE.Vector3;
   mixer: THREE.AnimationMixer | null;
   idleAction: THREE.AnimationAction | null;
@@ -421,6 +422,13 @@ export class TestArena {
         attackAction.setLoop(THREE.LoopOnce, 1);
         attackAction.clampWhenFinished = true;
       }
+
+      mixer.addEventListener('finished', (event) => {
+        if (event.action === attackAction && idleAction) {
+          attackAction.fadeOut(0.15);
+          idleAction.reset().setEffectiveWeight(1).fadeIn(0.15).play();
+        }
+      });
     }
 
     this.root.add(group);
@@ -430,6 +438,7 @@ export class TestArena {
       name: opts.name,
       isBoss: opts.isBoss,
       root: group,
+      modelGroup: loaded.scene,
       homePos: opts.position.clone(),
       mixer,
       idleAction,
@@ -690,7 +699,10 @@ export class TestArena {
           c.aiCooldown = c.isBoss ? 2.4 : 3.0;
 
           if (c.attackAction) {
-            c.attackAction.reset().play();
+            if (c.idleAction) {
+              c.idleAction.fadeOut(0.1);
+            }
+            c.attackAction.reset().setEffectiveWeight(1).fadeIn(0.1).play();
           }
 
           if (distToPlayer <= c.attackRange && !leonis.isDead()) {
@@ -698,6 +710,7 @@ export class TestArena {
               // JUST PARRY SUCCESS!
               c.breakTimer = 2.0;
               this.hitstopTimer = 0.08;
+              leonis.onJustParrySuccess();
               soundEffects.playJustParry();
               const parryPos = playerPos.clone().add(new THREE.Vector3(0, 1.15, 0));
               this.spawnPulse(parryPos, 0x22d3ee, 4.0, 0.42);
@@ -738,13 +751,14 @@ export class TestArena {
     }
   }
 
-  private applyCombatantVisuals(c: Combatant, _dt: number): void {
+  private applyCombatantVisuals(c: Combatant, dt: number): void {
     const ringMat = c.telegraphRing.material as THREE.MeshBasicMaterial;
 
     if (c.telegraphTimer > 0) {
       const pulse = 0.55 + 0.45 * Math.sin((0.6 - c.telegraphTimer) * 28);
       ringMat.opacity = 0.78;
       c.telegraphRing.scale.setScalar(0.85 + (1 - c.telegraphTimer / 0.6) * 0.25);
+      c.modelGroup.position.x = 0;
       for (const mat of c.materials) {
         if (!mat.userData.isSentinelCore) {
           mat.emissive.setHex(0xef4444);
@@ -753,6 +767,7 @@ export class TestArena {
       }
     } else if (c.breakTimer > 0) {
       ringMat.opacity = 0;
+      c.modelGroup.position.x = 0;
       for (const mat of c.materials) {
         if (!mat.userData.isSentinelCore) {
           mat.emissive.setHex(0x22d3ee);
@@ -761,9 +776,9 @@ export class TestArena {
       }
     } else if (c.hitFlash > 0) {
       ringMat.opacity = 0;
-      c.hitFlash = Math.max(0, c.hitFlash - 0.016);
+      c.hitFlash = Math.max(0, c.hitFlash - dt);
       const shake = Math.sin(c.hitFlash * 60) * 0.06;
-      c.root.position.x = c.homePos.x + shake;
+      c.modelGroup.position.x = shake;
       for (const mat of c.materials) {
         if (!mat.userData.isSentinelCore) {
           mat.emissive.setHex(0x38bdf8);
@@ -772,7 +787,7 @@ export class TestArena {
       }
     } else {
       ringMat.opacity = 0;
-      c.root.position.x = c.homePos.x;
+      c.modelGroup.position.x = 0;
       for (const mat of c.materials) {
         if (!mat.userData.isSentinelCore) {
           mat.emissiveIntensity = 0;

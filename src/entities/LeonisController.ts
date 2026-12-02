@@ -19,6 +19,7 @@ interface ModelRig {
   mixer: THREE.AnimationMixer;
   actions: Map<LeonisAnimState, THREE.AnimationAction>;
   weaponSocket: THREE.Group;
+  weaponSocketL: THREE.Group;
 }
 
 const CROSSFADE_DURATION = 0.15;
@@ -28,7 +29,7 @@ const DODGE_SPEED = 13.5;
 const DODGE_DURATION = 0.28;
 const DODGE_INVULN = 0.3;
 const DODGE_COOLDOWN = 2.0;
-const PARRY_WINDOW = 0.28;
+const PARRY_WINDOW = 0.42;
 const AUTO_FACE_RADIUS = 6.0;
 const ARENA_RADIUS = 21.5;
 
@@ -40,6 +41,7 @@ export class LeonisController {
   private activeRig: ModelRig | null = null;
 
   private weaponMesh: THREE.Object3D | null = null;
+  private leftWeaponMesh: THREE.Object3D | null = null;
   private weaponHiltSocket: THREE.Object3D | null = null;
   private weaponBurstMaterials: THREE.MeshStandardMaterial[] = [];
   private currentWeapon: WeaponDef = WEAPONS[0];
@@ -208,7 +210,19 @@ export class LeonisController {
     }
     socketParent.add(weaponSocket);
 
-    return { scene, mixer, actions, weaponSocket };
+    const handL = scene.getObjectByName('Hand_L');
+    const socketParentL = handL ?? scene;
+    const weaponSocketL = new THREE.Group();
+    weaponSocketL.name = 'WeaponSocket_L';
+    if (handL) {
+      weaponSocketL.position.set(0, 0.04, 0.02);
+      weaponSocketL.rotation.set(Math.PI * 0.5, 0, 0);
+    } else {
+      weaponSocketL.position.set(-0.38, 1.0, 0.2);
+    }
+    socketParentL.add(weaponSocketL);
+
+    return { scene, mixer, actions, weaponSocket, weaponSocketL };
   }
 
   public async equipWeapon(weapon: WeaponDef): Promise<void> {
@@ -218,6 +232,10 @@ export class LeonisController {
     if (this.weaponMesh && this.weaponMesh.parent) {
       this.weaponMesh.parent.remove(this.weaponMesh);
     }
+    if (this.leftWeaponMesh && this.leftWeaponMesh.parent) {
+      this.leftWeaponMesh.parent.remove(this.leftWeaponMesh);
+      this.leftWeaponMesh = null;
+    }
 
     this.weaponMesh = loaded.scene;
     this.weaponBurstMaterials = [];
@@ -226,7 +244,7 @@ export class LeonisController {
     if (!hilt) {
       hilt = new THREE.Group();
       hilt.name = 'WeaponHiltSocket';
-      hilt.position.set(0, 0.12, 0.06);
+      hilt.position.set(0, 0.02, 0.05);
       this.weaponMesh.add(hilt);
     }
     this.weaponHiltSocket = hilt;
@@ -241,6 +259,16 @@ export class LeonisController {
 
     if (this.activeRig) {
       this.activeRig.weaponSocket.add(this.weaponMesh);
+    }
+
+    // Equip second dagger in Hand_L for twin_daggers
+    if (weapon.id === 'twin_daggers') {
+      const leftLoaded = await modelLoader.load(weapon.fileName, createSwordFallback);
+      this.leftWeaponMesh = leftLoaded.scene;
+      this.leftWeaponMesh.scale.x = -1;
+      if (this.activeRig) {
+        this.activeRig.weaponSocketL.add(this.leftWeaponMesh);
+      }
     }
   }
 
@@ -343,6 +371,12 @@ export class LeonisController {
 
   private setBurstModelActive(active: boolean): void {
     this.burstActive = active;
+    // Reset action locks & timers so toggling Burst mid-action never soft-locks controls
+    this.isActionLocked = false;
+    this.dodgeTimer = 0;
+    this.parryWindowTimer = 0;
+    this.attackHitTriggered = true;
+
     if (!this.normalRig || !this.burstRig) return;
 
     const nextRig = active ? this.burstRig : this.normalRig;
@@ -360,13 +394,21 @@ export class LeonisController {
     if (this.weaponMesh) {
       nextRig.weaponSocket.add(this.weaponMesh);
     }
-
-    const targetAnim: LeonisAnimState =
-      this.currentState === 'Dodge' ? 'Run' : this.currentState;
-    const action = nextRig.actions.get(targetAnim) ?? nextRig.actions.get('Idle');
-    if (action) {
-      action.reset().play();
+    if (this.leftWeaponMesh) {
+      nextRig.weaponSocketL.add(this.leftWeaponMesh);
     }
+
+    const locomotion = this.resolveLocomotionState();
+    this.currentState = locomotion;
+    const action = nextRig.actions.get(locomotion) ?? nextRig.actions.get('Idle');
+    if (action) {
+      action.reset().setEffectiveWeight(1).play();
+    }
+  }
+
+  public onJustParrySuccess(): void {
+    this.isActionLocked = false;
+    this.parryWindowTimer = 0;
   }
 
   public healWithPotion(): boolean {

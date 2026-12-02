@@ -94,6 +94,12 @@ class ModelLoader {
       if (obj instanceof THREE.Mesh) {
         obj.castShadow = true;
         obj.receiveShadow = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (mat) {
+            mat.side = THREE.DoubleSide;
+          }
+        }
       }
     });
   }

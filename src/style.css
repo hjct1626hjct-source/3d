@@ -85,6 +85,40 @@ canvas {
   margin-top: 2px;
 }
 
+.hud-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.touch-toggle-btn {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.touch-toggle-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.hud-overlay.is-touch .touch-toggle-btn {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(14, 116, 144, 0.45);
+}
+
 .gauge-panel {
   min-width: 220px;
   padding: 10px 14px;
@@ -133,6 +167,7 @@ canvas {
 }
 
 .hud-controls {
+  pointer-events: auto;
   align-self: center;
   display: flex;
   align-items: center;

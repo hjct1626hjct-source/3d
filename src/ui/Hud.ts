@@ -15,6 +15,7 @@ export class Hud {
   private burstFill: HTMLElement;
   private burstButton: HTMLButtonElement;
   private touchBurstButton: HTMLButtonElement;
+  private touchToggleButton: HTMLButtonElement;
   private stickEl: HTMLElement;
   private stickKnobEl: HTMLElement;
 
@@ -25,6 +26,7 @@ export class Hud {
   private touchMoveX = 0;
   private touchMoveZ = 0;
   private touchSprint = false;
+  private manualOverride: boolean | null = null;
 
   constructor(container: HTMLElement, callbacks: HudCallbacks = {}) {
     const hudRoot = document.createElement('div');
@@ -43,15 +45,27 @@ export class Hud {
           </div>
         </div>
 
-        <div class="gauge-panel">
-          <div class="gauge-label-row">
-            <svg class="gauge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+        <div class="hud-header-right">
+          <button type="button" class="touch-toggle-btn" id="hud-touch-toggle" aria-label="タッチ操作切替">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="6" width="20" height="12" rx="4" />
+              <path d="M6 12h4" />
+              <path d="M8 10v4" />
+              <circle cx="15.5" cy="11" r="0.8" fill="currentColor" />
+              <circle cx="17.5" cy="13" r="0.8" fill="currentColor" />
             </svg>
-            <span>BURST GEAR</span>
-          </div>
-          <div class="gauge-track">
-            <div class="gauge-fill" id="hud-burst-fill"></div>
+          </button>
+
+          <div class="gauge-panel">
+            <div class="gauge-label-row">
+              <svg class="gauge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              <span>BURST GEAR</span>
+            </div>
+            <div class="gauge-track">
+              <div class="gauge-fill" id="hud-burst-fill"></div>
+            </div>
           </div>
         </div>
       </header>
@@ -151,6 +165,7 @@ export class Hud {
     this.burstFill = hudRoot.querySelector('#hud-burst-fill') as HTMLElement;
     this.burstButton = hudRoot.querySelector('#hud-burst-btn') as HTMLButtonElement;
     this.touchBurstButton = hudRoot.querySelector('#hud-touch-burst') as HTMLButtonElement;
+    this.touchToggleButton = hudRoot.querySelector('#hud-touch-toggle') as HTMLButtonElement;
     this.stickEl = hudRoot.querySelector('#hud-virtual-stick') as HTMLElement;
     this.stickKnobEl = hudRoot.querySelector('#hud-stick-knob') as HTMLElement;
 
@@ -159,6 +174,16 @@ export class Hud {
 
     this.burstButton.addEventListener('click', () => {
       callbacks.onBurstClick?.();
+    });
+
+    this.touchToggleButton.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    this.touchToggleButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !this.hudRoot.classList.contains('is-touch');
+      this.manualOverride = next;
+      this.hudRoot.classList.toggle('is-touch', next);
     });
 
     this.bindTouchButton(attackBtn, () => callbacks.onAttackClick?.());
@@ -171,21 +196,35 @@ export class Hud {
 
   private detectTouchMode(): void {
     const isCoarse =
-      window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+      window.matchMedia('(pointer: coarse)').matches ||
+      window.matchMedia('(any-pointer: coarse)').matches ||
+      'ontouchstart' in window ||
+      navigator.maxTouchPoints > 0;
+
     if (isCoarse) {
       this.hudRoot.classList.add('is-touch');
-    } else {
-      window.addEventListener(
-        'touchstart',
-        () => {
-          this.hudRoot.classList.add('is-touch');
-        },
-        { once: true, passive: true },
-      );
     }
+
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.manualOverride === null && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+          this.hudRoot.classList.add('is-touch');
+        }
+      },
+      { passive: true },
+    );
   }
 
   private bindTouchButton(button: HTMLButtonElement, action: () => void): void {
+    button.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false },
+    );
+
     button.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -202,13 +241,20 @@ export class Hud {
   }
 
   private setupVirtualStick(): void {
+    this.stickEl.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false },
+    );
+
     this.stickEl.addEventListener('pointerdown', (e) => {
       if (this.activeStickPointerId !== null) return;
       e.preventDefault();
       e.stopPropagation();
 
       this.activeStickPointerId = e.pointerId;
-      this.stickEl.setPointerCapture(e.pointerId);
       this.stickEl.classList.add('dragging');
 
       const rect = this.stickEl.getBoundingClientRect();
@@ -218,9 +264,8 @@ export class Hud {
       this.updateStickPosition(e.clientX, e.clientY);
     });
 
-    this.stickEl.addEventListener('pointermove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.activeStickPointerId) return;
-      e.preventDefault();
       this.updateStickPosition(e.clientX, e.clientY);
     });
 
@@ -234,8 +279,8 @@ export class Hud {
       this.touchSprint = false;
     };
 
-    this.stickEl.addEventListener('pointerup', resetStick);
-    this.stickEl.addEventListener('pointercancel', resetStick);
+    window.addEventListener('pointerup', resetStick);
+    window.addEventListener('pointercancel', resetStick);
   }
 
   private updateStickPosition(clientX: number, clientY: number): void {
@@ -260,6 +305,10 @@ export class Hud {
     this.touchMoveX = knobX / this.stickMaxRadius;
     this.touchMoveZ = -knobY / this.stickMaxRadius;
     this.touchSprint = norm >= 0.72;
+  }
+
+  public isTouchMode(): boolean {
+    return this.hudRoot.classList.contains('is-touch');
   }
 
   public getTouchMove(): TouchMoveInput {

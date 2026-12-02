@@ -91,6 +91,13 @@ async function bootstrap(): Promise<void> {
   };
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener(
+    'touchstart',
+    (e) => {
+      e.preventDefault();
+    },
+    { passive: false },
+  );
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button === 2) {
@@ -145,7 +152,7 @@ async function bootstrap(): Promise<void> {
     const track = activePointers.get(e.pointerId);
     if (!track) return;
 
-    if (activePointers.size === 1 && !track.moved) {
+    if (activePointers.size === 1 && !track.moved && (e.pointerType === 'mouse' || !hud.isTouchMode())) {
       leonis.triggerAttack();
     }
 
